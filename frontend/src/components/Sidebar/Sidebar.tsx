@@ -16,7 +16,7 @@ export function Sidebar() {
   return (
     <>
       {!sidebarOpen && (
-        <button className="jarvis-sidebar-open" onClick={toggleSidebar} aria-label="Open navigation">
+        <button className="jarvis-sidebar-open" onClick={toggleSidebar} aria-label="Open navigation" title="Open navigation">
           <PanelLeft size={17} />
         </button>
       )}
@@ -33,7 +33,7 @@ export function Sidebar() {
             );
           })}
         </nav>
-        <button className="jarvis-collapse" onClick={toggleSidebar} aria-label="Collapse navigation"><PanelLeftClose size={17} /></button>
+        <button className="jarvis-collapse" onClick={toggleSidebar} aria-label="Collapse navigation" title="Collapse navigation"><PanelLeftClose size={17} /></button>
       </aside>
     </>
   );

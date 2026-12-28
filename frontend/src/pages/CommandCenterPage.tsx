@@ -1,17 +1,7 @@
-import { FormEvent, type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
 import { ArrowUp, Mic, MicOff, Plus, Square, Volume2 } from 'lucide-react';
 
-import {
-  Background,
-  Handle,
-  MarkerType,
-  Position,
-  ReactFlow,
-  type Edge,
-  type Node,
-  type NodeProps,
-} from '@xyflow/react';
 import WorkflowBlueprint, {
   type WorkflowApp,
   type WorkflowGraph,
@@ -21,6 +11,7 @@ import { useSpeech } from '../hooks/useSpeech';
 import { useTts } from '../hooks/useTts';
 import { useLocalPreference } from '../hooks/useLocalPreference';
 import { fetchManagedAgents, type ManagedAgent } from '../lib/api';
+import { commandAccentStyle, useCommandAccent } from '../lib/command-accent';
 import { streamChat } from '../lib/sse';
 import { useAppStore } from '../lib/store';
 import { SoftwareEngineeringWorkspace, type WorkspaceEntry } from './SoftwareEngineeringWorkspace';
@@ -35,6 +26,11 @@ import { WorkflowReviewHistory } from './WorkflowReviewHistory';
 import { StationProjectTasks } from './StationProjectTasks';
 import { SystemBuilderLab } from './SystemBuilderLab';
 import { WorkstationAgentActivity } from './WorkstationAgentActivity';
+import { OrganizationOverview } from './OrganizationOverview';
+import {
+  BRAIN_COLLABORATORS, REVIEW_STATION_NAME, renameLegacyReviewStation, reportingManager,
+  type Station,
+} from './organization-layout';
 import './command-center.css';
 import './overview-dashboard.css';
 
@@ -48,18 +44,6 @@ const STATION_AGENT_TEMPLATES: Record<string, string> = {
   'system-builder': 'system_builder',
 };
 
-const DEFAULT_COMMAND_ACCENT = '#d6ad52';
-
-type Station = {
-  id: string;
-  code: string;
-  name: string;
-  purpose: string;
-  current: string;
-  reportsTo: string;
-  status: 'working' | 'review' | 'ready';
-};
-
 type VoiceMessage = { id: string; role: 'user' | 'dot'; text: string; shareable?: boolean };
 type DotTurn = { request: string; reply: string };
 
@@ -68,7 +52,7 @@ const INITIAL_STATIONS: Station[] = [
   { id: 'dot', code: 'DOT', name: 'Dot', purpose: 'Your personal agent, assistant, and executive command link.', current: 'Compiling the CEO organization status update', reportsTo: 'CEO / Director', status: 'working' },
   { id: 'marketing', code: 'MKT', name: 'Marketing', purpose: 'Plans campaigns, produces creative, and monitors channel performance.', current: 'Preparing the spring campaign launch', reportsTo: 'General Manager', status: 'working' },
   { id: 'research', code: 'RSC', name: 'Research', purpose: 'Builds source-grounded market, customer, and competitor intelligence.', current: 'Validating competitor positioning sources', reportsTo: 'Operations Manager', status: 'working' },
-  { id: 'managers', code: 'MGR', name: 'Managers', purpose: 'Reviews exceptions, assigns owners, and approves high-impact decisions.', current: 'Reviewing four approval requests', reportsTo: 'Operations Manager', status: 'review' },
+  { id: 'managers', code: 'QLT', name: REVIEW_STATION_NAME, purpose: 'Reviews exceptions, assigns owners, and approves high-impact decisions.', current: 'Reviewing four approval requests', reportsTo: 'Operations Manager', status: 'review' },
   { id: 'email', code: 'EML', name: 'Email Reply', purpose: 'Triages inbound mail and prepares contextual, approval-aware replies.', current: 'Drafting replies for qualified leads', reportsTo: 'Operations Manager', status: 'working' },
   { id: 'finance', code: 'FIN', name: 'Finance', purpose: 'Tracks spend, forecasts cash, and flags variance before it grows.', current: 'Refreshing the monthly forecast', reportsTo: 'General Manager', status: 'working' },
   { id: 'growth', code: 'GRW', name: 'Leads + Growth', purpose: 'Qualifies demand and coordinates the path from signal to revenue.', current: 'Qualifying the newest inbound leads', reportsTo: 'General Manager', status: 'working' },
@@ -420,53 +404,6 @@ function DotVoice({ station, brainContext, onShare }: {
   );
 }
 
-type OrganizationNode = Node<{ station: Station; agent?: ManagedAgent; onOpen: (id: string) => void }, 'organization'>;
-
-function OrganizationStation({ data }: NodeProps<OrganizationNode>) {
-  const station = data.station;
-  const isOwner = station.id === 'ceo';
-  const isBrain = station.id === 'brain';
-  return (
-    <button className={`org-node ${isOwner ? 'owner-node' : ''} ${isBrain ? 'brain-node' : ''}`} data-station={station.id} disabled={isOwner} onClick={(event) => { event.stopPropagation(); if (!isOwner) data.onOpen(station.id); }} aria-label={isOwner ? 'CEO and Director owner node' : `Open ${station.name} workstation`}>
-      {BRAIN_COLLABORATORS.includes(station) && <Handle type="source" position={Position.Top} id="collaborator-out" />}
-      {!isBrain && <Handle type="source" position={Position.Top} id="reports-out" />}
-      {!isBrain && <Handle type="source" position={Position.Bottom} id="brain-out" />}
-      {!isBrain && <Handle type="target" position={Position.Bottom} id="reports-in" />}
-      {isBrain && <Handle type="target" position={Position.Top} id="brain-in" />}
-      {isBrain && <Handle type="target" position={Position.Bottom} id="collaborator-in" />}
-      <div><span>{station.code}</span>{data.agent && (
-        <span title="Linked agent status">{data.agent.status.replace(/_/g, ' ')}</span>
-      )}</div>
-      <strong>{station.name}</strong>
-      <small>{station.current}</small>
-      <em>{BRAIN_COLLABORATORS.includes(station) ? 'SHARED BRAIN COLLABORATOR' : isOwner ? 'ORGANIZATION OWNER' : isBrain ? 'SHARED BY EVERY AGENT' : `REPORTS TO ${station.reportsTo.toUpperCase()}`}</em>
-    </button>
-  );
-}
-
-const BRAIN_COLLABORATORS: Station[] = [
-  { id: 'brain-chatgpt', code: 'GPT', name: 'ChatGPT', purpose: 'Shared Brain collaborator', current: 'Manual brief and update sharing', reportsTo: 'No one', status: 'ready' },
-  { id: 'brain-codex', code: 'CDX', name: 'Codex', purpose: 'Shared Brain collaborator', current: 'Manual brief and update sharing', reportsTo: 'No one', status: 'ready' },
-];
-
-const organizationNodeTypes = { organization: OrganizationStation };
-
-const ORGANIZATION_POSITIONS: Record<string, { x: number; y: number }> = {
-  ceo: { x: 480, y: 15 }, dot: { x: 480, y: 150 },
-  'general-manager': { x: 235, y: 300 }, 'operations-manager': { x: 725, y: 300 },
-  finance: { x: 20, y: 455 }, growth: { x: 205, y: 455 }, marketing: { x: 390, y: 455 },
-  research: { x: 650, y: 455 }, managers: { x: 835, y: 455 }, email: { x: 1020, y: 455 },
-  brain: { x: 480, y: 625 },
-  'brain-chatgpt': { x: 295, y: 780 }, 'brain-codex': { x: 665, y: 780 },
-  'system-builder': { x: 1205, y: 455 },
-};
-
-function reportingManager(station: Station, stations: Station[]): Station | undefined {
-  if (station.id === 'brain' || station.id === 'dot') return;
-  return stations.find((candidate) => candidate.id !== 'brain' &&
-    candidate.id !== station.id && candidate.name === station.reportsTo);
-}
-
 function canReportTo(station: Station, candidate: Station, stations: Station[]): boolean {
   const seen = new Set([station.id]);
   let manager: Station | undefined = candidate;
@@ -476,63 +413,6 @@ function canReportTo(station: Station, candidate: Station, stations: Station[]):
     manager = reportingManager(manager, stations);
   }
   return true;
-}
-
-function OrganizationOverview({ stations, stationAgents, onOpen, accent }: {
-  stations: Station[];
-  stationAgents: ReadonlyMap<string, ManagedAgent>;
-  onOpen: (id: string) => void;
-  accent: string;
-}) {
-  const organizationStations = useMemo(() => [{ id: 'ceo', code: 'CEO', name: 'You — CEO / Director', purpose: 'Organization owner', current: 'Direction, final approval, and accountability', reportsTo: 'No one', status: 'working' as const }, ...stations, ...BRAIN_COLLABORATORS], [stations]);
-  const nodes = useMemo<OrganizationNode[]>(() => organizationStations.map((station, index) => ({
-    id: station.id,
-    type: 'organization',
-    position: ORGANIZATION_POSITIONS[station.id] ?? { x: 25 + (index % 5) * 185, y: 520 + Math.floor(index / 5) * 150 },
-    data: {
-      station,
-      agent: stationAgents.get(station.id),
-      onOpen: BRAIN_COLLABORATORS.includes(station) ? () => onOpen('brain') : onOpen,
-    },
-    ariaLabel: BRAIN_COLLABORATORS.includes(station)
-      ? `${station.name}. Shared Brain collaborator. ${station.current}`
-      : `${station.name}. Reports to ${station.reportsTo}. ${station.current}`,
-  })), [organizationStations, stationAgents, onOpen]);
-  const existing = new Set(organizationStations.map((station) => station.id));
-  const links = stations.map((station) => [
-    station.id, station.id === 'dot' ? 'ceo' : reportingManager(station, stations)?.id ?? '',
-  ]);
-  const reportingEdges: Edge[] = links
-    .filter(([source, target]) => existing.has(source) && existing.has(target))
-    .map(([source, target]) => ({
-      id: `org-${source}-${target}`,
-      source,
-      target,
-      sourceHandle: 'reports-out',
-      targetHandle: 'reports-in',
-      type: 'smoothstep',
-      animated: source === 'dot',
-      markerEnd: { type: MarkerType.ArrowClosed, color: accent, width: 14, height: 14 },
-      style: { stroke: accent === DEFAULT_COMMAND_ACCENT ? '#a77c2e' : 'var(--gold-bright)', strokeWidth: 1.5 },
-    }));
-  const brainEdges: Edge[] = [...stations, ...BRAIN_COLLABORATORS].filter((station) => station.id !== 'brain').map((station) => ({ id: `brain-${station.id}`, source: station.id, target: 'brain', sourceHandle: BRAIN_COLLABORATORS.includes(station) ? 'collaborator-out' : 'brain-out', targetHandle: BRAIN_COLLABORATORS.includes(station) ? 'collaborator-in' : 'brain-in', type: 'straight', animated: false, style: { stroke: '#8a7650', strokeWidth: 1.2, strokeDasharray: '5 7', opacity: .8 } }));
-  const edges = [...reportingEdges, ...brainEdges];
-
-  return (
-    <main className="overview-page">
-      <div className="view-heading"><div><span>ORGANIZATION OVERVIEW</span><h2>Chain of command + shared communication</h2><p>Solid arrows report upward to you. Dashed lines connect every agent to the same Shared Brain.</p></div><div className="overview-legend"><span><i data-kind="reporting" /> REPORTING</span><span><i data-kind="brain" /> SHARED BRAIN</span><span>CLICK A STATION TO OPEN</span></div></div>
-      <section className="organization-map" aria-label="Organization connection overview">
-        <ReactFlow<OrganizationNode> nodes={nodes} edges={edges} nodeTypes={organizationNodeTypes} onNodeClick={(_, node) => node.data.onOpen(node.id)} fitView fitViewOptions={{ padding: 0.12, maxZoom: 1 }} minZoom={0.45} maxZoom={1.35} nodesDraggable={false} nodesConnectable={false} zoomOnDoubleClick={false}>
-          <Background color="#211a0c" gap={24} size={1} />
-        </ReactFlow>
-      </section>
-      <div className="overview-summary">
-        <div><span>EXECUTIVE CHAIN</span><strong>Teams → Management → Dot → You</strong><small>Formal accountability remains separate from shared communication.</small></div>
-        <div><span>YOUR ASSISTANT</span><strong>Dot → CEO / Director</strong><small>Dot is your personal agent, command link, and consolidated briefing layer.</small></div>
-        <div><span>SHARED COMMUNICATION</span><strong>Every agent ↔ Shared Brain</strong><small>Common context, ownership tracking, and duplicate-work prevention.</small></div>
-      </div>
-    </main>
-  );
 }
 
 export function CommandCenterPage() {
@@ -560,6 +440,27 @@ export function CommandCenterPage() {
     (value) => !!value && typeof value === 'object' && !Array.isArray(value) &&
       Object.values(value).every((graph) => graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges)),
   );
+  const [reviewStationRenamed, setReviewStationRenamed] = useLocalPreference(
+    'openjarvis.command-center.review-station-renamed.v1',
+    () => false,
+    (value) => typeof value === 'boolean',
+  );
+  useEffect(() => {
+    if (reviewStationRenamed) return;
+    setReviewStationRenamed(true);
+    const renamed = renameLegacyReviewStation(stations);
+    if (renamed === stations) return;
+    setStations(renamed);
+    setGraphs((previous) => {
+      const next = { ...previous };
+      renamed.forEach((station, index) => {
+        if (station !== stations[index] && previous[station.id]) {
+          next[station.id] = updateDefaultStationSteps(previous[station.id], stations[index], station);
+        }
+      });
+      return next;
+    });
+  }, [reviewStationRenamed, setReviewStationRenamed, stations, setStations, setGraphs]);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [addStationError, setAddStationError] = useState('');
@@ -620,6 +521,8 @@ export function CommandCenterPage() {
     }
     return linked;
   }, [liveAgents, stationAgentIds]);
+  const linkedStationIds = useMemo(() => new Set(Object.entries(stationAgentIds)
+    .filter(([, agentId]) => agentId).map(([stationId]) => stationId)), [stationAgentIds]);
   const workflowRecipients = stations.flatMap((station) => {
     const agentId = stationAgentIds[station.id];
     return agentId ? [{ stationId: station.id, name: station.name, agentId }] : [];
@@ -636,16 +539,8 @@ export function CommandCenterPage() {
     () => DEFAULT_WIDGET_IDS,
     (value) => Array.isArray(value) && value.every((id) => typeof id === 'string'),
   );
-  const [accent, setAccent] = useLocalPreference(
-    'openjarvis.command-center.accent.v1',
-    () => DEFAULT_COMMAND_ACCENT,
-    (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value),
-  );
-  const accentStyle = accent === DEFAULT_COMMAND_ACCENT ? undefined : {
-    '--gold': accent,
-    '--gold-bright': 'color-mix(in srgb, var(--gold), white 28%)',
-    '--gold-dim': 'color-mix(in srgb, var(--gold), black 45%)',
-  } as CSSProperties;
+  const [accent] = useCommandAccent();
+  const accentStyle = commandAccentStyle(accent);
   const selected = stations.find((station) => station.id === selectedId) ?? stations[0];
   const managerOptions = selected.id === 'dot' || selected.id === 'brain' ? []
     : stations.filter((station) => canReportTo(selected, station, stations));
@@ -722,16 +617,16 @@ export function CommandCenterPage() {
       <header className="command-header">
         <div><span className="command-eyebrow">OPENJARVIS // ORGANIZATION CONTROL</span><h1>COMMAND CENTER</h1></div>
         <nav className="command-view-nav" aria-label="Command center views">
-          <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}>OVERVIEW</button>
-          <button className={view === 'workstations' ? 'active' : ''} onClick={() => setView('workstations')}>WORKSTATIONS</button>
-          <button className={view === 'workspace' ? 'active' : ''} onClick={() => { if (view !== 'workspace') openWorkflowReview(''); }}>WORKSPACE</button>
-          <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}>DASHBOARD</button>
+          <button className={view === 'overview' ? 'active' : ''} aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}>OVERVIEW</button>
+          <button className={view === 'workstations' ? 'active' : ''} aria-current={view === 'workstations' ? 'page' : undefined} onClick={() => setView('workstations')}>WORKSTATIONS</button>
+          <button className={view === 'workspace' ? 'active' : ''} aria-current={view === 'workspace' ? 'page' : undefined} onClick={() => { if (view !== 'workspace') openWorkflowReview(''); }}>WORKSPACE</button>
+          <button className={view === 'dashboard' ? 'active' : ''} aria-current={view === 'dashboard' ? 'page' : undefined} onClick={() => setView('dashboard')}>DASHBOARD</button>
         </nav>
         <div className="header-telemetry"><span role="status" data-backend={backendReachable === true ? 'online' : 'offline'}>
           <i /> {backendReachable === true ? 'BACKEND REACHABLE' : backendReachable === false ? 'BACKEND UNREACHABLE' : 'CHECKING BACKEND'}
-        </span><span>{stations.length} STATIONS</span><span>LOCAL FIRST</span></div>
+        </span><span>{view === 'overview' ? `${stations.length + 1 + BRAIN_COLLABORATORS.length} ON CHART` : `${stations.length} STATIONS`}</span><span>LOCAL FIRST</span></div>
       </header>
-      {view === 'overview' ? <OrganizationOverview stations={stations} stationAgents={stationAgents} onOpen={openStation} accent={accent} /> : view === 'workspace' ? <SoftwareEngineeringWorkspace {...workspaceEntry} recipients={workflowRecipients} projectStations={stations} reportingRoutes={workflowReportingRoutes} onOpenStation={openStation} /> : view === 'dashboard' ? <CustomDashboard widgetIds={dashboardWidgetIds} setWidgetIds={setDashboardWidgetIds} onOpenStation={openStation} onOpenWorkflow={openWorkflowReview}
+      {view === 'overview' ? <OrganizationOverview stations={stations} stationAgents={stationAgents} linkedStationIds={linkedStationIds} onOpen={openStation} accent={accent} /> : view === 'workspace' ? <SoftwareEngineeringWorkspace {...workspaceEntry} recipients={workflowRecipients} projectStations={stations} reportingRoutes={workflowReportingRoutes} onOpenStation={openStation} /> : view === 'dashboard' ? <CustomDashboard widgetIds={dashboardWidgetIds} setWidgetIds={setDashboardWidgetIds} onOpenStation={openStation} onOpenWorkflow={openWorkflowReview}
         onOpenRecurringWorkflow={(initialDefinitionId, initialRecurrenceId) =>
           openWorkspace({ initialDefinitionId, initialRecurrenceId })} /> : <div className="command-grid">
         <aside className="station-rail">
@@ -881,15 +776,8 @@ export function CommandCenterPage() {
         <DotVoice station={selected} brainContext={brainContext} onShare={addBrainUpdate} />
       </div>}
       <footer className="command-footer">
-        <span><Square size={7} fill="currentColor" /> BLACK OAK OPERATING SYSTEM</span>
+        <span><Square size={7} fill="currentColor" /> BLVCK OAK OPERATING SYSTEM</span>
         <span>DOT VOICE ROUTER // OPENJARVIS RUNTIME</span>
-        <label className="command-accent-control">
-          Accent color
-          <input type="color" value={accent} onChange={(event) => setAccent(event.target.value)} />
-        </label>
-        <button type="button" onClick={() => setAccent(DEFAULT_COMMAND_ACCENT)} disabled={accent === DEFAULT_COMMAND_ACCENT}>
-          Reset gold
-        </button>
       </footer>
     </div>
   );

@@ -20,6 +20,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { DEFAULT_COMMAND_ACCENT, useCommandAccent } from '../lib/command-accent';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -239,6 +240,34 @@ function SettingRow({ label, description, children }: { label: string; descripti
       </div>
       <div>{children}</div>
     </div>
+  );
+}
+
+export function CommandAccentRow({ onSaved }: { onSaved?: () => void }) {
+  const [accent, setAccent] = useCommandAccent();
+  const change = (value: string) => { setAccent(value); onSaved?.(); };
+  return (
+    <SettingRow label="Command center accent" description="Highlight color for the command center">
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          aria-label="Command center accent color"
+          value={accent}
+          onChange={(event) => change(event.target.value)}
+          className="w-9 h-7 p-0.5 cursor-pointer"
+          style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+        />
+        <button
+          type="button"
+          onClick={() => change(DEFAULT_COMMAND_ACCENT)}
+          disabled={accent === DEFAULT_COMMAND_ACCENT}
+          className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-default"
+          style={{ color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+        >
+          Reset gold
+        </button>
+      </div>
+    </SettingRow>
   );
 }
 
@@ -598,6 +627,7 @@ export function SettingsPage() {
                 })}
               </div>
             </SettingRow>
+            <CommandAccentRow onSaved={showSaved} />
             <SettingRow label="Font size">
               <select
                 value={settings.fontSize}
